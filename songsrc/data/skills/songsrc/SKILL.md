@@ -14,7 +14,11 @@ from songsrc import fetch_synced_lyrics, parse_lrc, timings_to_dicts
 
 record = fetch_synced_lyrics(track="<title>", artist="<artist>")  # LookupError if none
 rows = parse_lrc(record["syncedLyrics"])
-rows[0].start_s, rows[0].end_s, rows[0].text  # [start, end); end_s is None when nothing follows
+(
+    rows[0].start_s,
+    rows[0].end_s,
+    rows[0].text,
+)  # [start, end); end_s is None when nothing follows
 timings_to_dicts(rows)  # JSON-serialisable
 ```
 

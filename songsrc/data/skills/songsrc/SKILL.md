@@ -14,11 +14,11 @@ from songsrc import fetch_synced_lyrics, parse_lrc, timings_to_dicts
 
 record = fetch_synced_lyrics(track="<title>", artist="<artist>")  # LookupError if none
 rows = parse_lrc(record["syncedLyrics"])
-rows[0].start_s, rows[0].end_s, rows[0].text  # [start, end); the last end_s is None
+rows[0].start_s, rows[0].end_s, rows[0].text  # [start, end); end_s is None when nothing follows
 timings_to_dicts(rows)  # JSON-serialisable
 ```
 
-Pass `album=` and `duration=` (seconds) to pick the right recording: timings from another edit of a song drift. `search_lrclib(query)` lists candidates; `lrclib_id=` fetches one.
+`album=` and `duration=` (seconds) narrow the exact match, but when it finds nothing synced, the fallback search ignores both and returns the first synced hit: compare `record["duration"]` with your audio, since timings from another edit of a song drift. `search_lrclib(query)` lists candidates. `lrclib_id=` fetches that one record (`track=` and `artist=` are still required), and its `syncedLyrics` may be `None`.
 
 ## Lyrics and annotations (Genius)
 
@@ -30,7 +30,7 @@ with GeniusClient() as client:  # reads GENIUS_ACCESS_TOKEN
 song["lyrics"], song["referents"]  # referents: the annotated fragments
 ```
 
-`acquire_song` needs the Genius song id (`client.album_tracks(album_id)` lists an album's songs). Without a token the client uses the public endpoints, which Cloudflare often refuses to scripts: set `GENIUS_ACCESS_TOKEN` rather than working around it. `extract_lyrics(html)` works on a song page you already have.
+`acquire_song` needs the Genius song id (`client.album_tracks(album_id)` lists an album's songs). Without a token the client uses the public API endpoints, which Cloudflare often refuses to scripts: set `GENIUS_ACCESS_TOKEN`. The token covers metadata and annotations only: the lyrics are always read from the genius.com song page without it, so that request can still be refused (it raises), and a page without a lyrics block gives `lyrics == ""`. Check for it. `extract_lyrics(html)` works on a song page you already have.
 
 ## Rights
 

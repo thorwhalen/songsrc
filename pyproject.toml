@@ -24,7 +24,7 @@ dev = ["pytest>=7.0", "pytest-cov>=4.0", "ruff>=0.1.0"]
 packages = ["songsrc"]
 
 [tool.hatch.build.targets.sdist]
-include = ["songsrc/**/*.py", "tests/**/*.py", "README.md", "LICENSE"]
+include = ["songsrc/**/*.py", "songsrc/data/**", "tests/**/*.py", "README.md", "LICENSE"]
 
 [tool.ruff.lint]
 select = ["D100"]

@@ -56,42 +56,44 @@ def search_lrclib(query: str, *, timeout: float = 30.0) -> list[dict[str, Any]]:
 
 
 #: What is added to a title or a name: ``(Live)``, ``[2011]``, ``feat. Y``, `` - Remastered``.
-_ADDED = re.compile(r"\([^)]*\)|\[[^\]]*\]|\s(?:feat|ft|featuring)\b.*|\s-\s.*")
-#: Two ways to write the same word.
-_SPELLINGS = {"pt": "part", "&": "and"}
+_ADDED = re.compile(
+    r"\([^)]*\)|\[[^\]]*\]|\s(?:feat|ft|featuring)\b.*|\s[-\u2013\u2014]\s.*"
+)
+#: Other ways to write the same word.
+_SPELLINGS = {"pt": "part", **dict.fromkeys(["&", "feat", "ft", "featuring"], "and")}
 #: Marks above and below a letter, as in ``é`` (the vowel signs of other scripts are not).
 _ACCENTS = range(200, 256)
 
 
-def _words(name: str) -> list[str]:
-    """The words of a title or a name, whatever their case, accents and punctuation."""
-    text = unicodedata.normalize("NFKD", name).casefold().replace("&", " & ")
+def _words(text: str) -> list[str]:
+    """The words of a case-folded, decomposed text, whatever their accents and punctuation."""
     text = "".join(
         c if c == "&" or unicodedata.category(c)[0] in "LMN" else " "
-        for c in text
+        for c in text.replace("&", " & ")
         if unicodedata.combining(c) not in _ACCENTS and c not in "'\u2019"
     )
     return [_SPELLINGS.get(word, word) for word in text.split()]
 
 
 def _name_distance(a: str | None, b: str | None) -> int:
-    """0 for two names that are the same but for what is added to them, 1 when one has all
-    the words of the other, else 2.
+    """0 for two names that are the same, but for what is added to one of them; 1 when the
+    additions differ, or when one has all the words of the other; else 2.
 
     >>> [_name_distance("Rye", b) for b in ("rye (Live)", "Rye feat. Bo", "Rye Bread", "Oven")]
     [0, 0, 1, 2]
+    >>> _name_distance("Rye (Part 2)", "Rye (Part 1)")
+    1
     """
-    a, b = a or "", b or ""
-    whole, bare = [
-        (_words(x), _words(y))
-        for x, y in ((a, b), (_ADDED.sub("", a), _ADDED.sub("", b)))
-    ]
-    if any(x and x == y for x, y in (whole, bare)):
-        return 0
-    x, y = map(set, whole)
+    a, b = (unicodedata.normalize("NFKD", x or "").casefold() for x in (a, b))
+    x, y = _words(a), _words(b)
     if not x or not y:  # nothing but signs, or no name
-        return 0 if a and a.casefold() == b.casefold() else 2
-    return 1 if x <= y or y <= x else 2
+        return 0 if a and a == b else 2
+    bare_x, bare_y = _words(_ADDED.sub("", a)), _words(_ADDED.sub("", b))
+    if x == y or x == bare_y or bare_x == y:
+        return 0
+    if bare_x and bare_x == bare_y:
+        return 1
+    return 1 if set(x) <= set(y) or set(y) <= set(x) else 2
 
 
 def fetch_synced_lyrics(

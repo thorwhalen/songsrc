@@ -76,24 +76,26 @@ def _words(text: str) -> list[str]:
 
 
 def _name_distance(a: str | None, b: str | None) -> int:
-    """0 for two names that are the same, but for what is added to one of them; 1 when the
-    additions differ, or when one has all the words of the other; else 2.
+    """0 for two names that are the same, but for what is added to one of them or more to
+    one than to the other; 1 when the additions differ; 2 when one has all the words of the
+    other; else 3.
 
     >>> [_name_distance("Rye", b) for b in ("rye (Live)", "Rye feat. Bo", "Rye Bread", "Oven")]
-    [0, 0, 1, 2]
-    >>> _name_distance("Rye (Part 2)", "Rye (Part 1)")
-    1
+    [0, 0, 2, 3]
+    >>> [_name_distance("Rye (Live)", b) for b in ("Rye", "Rye (Live in Paris)", "Rye (Demo)")]
+    [0, 0, 1]
     """
     a, b = (unicodedata.normalize("NFKD", x or "").casefold() for x in (a, b))
     x, y = _words(a), _words(b)
     if not x or not y:  # nothing but signs, or no name
-        return 0 if a and a == b else 2
+        return 0 if a and a == b else 3
     bare_x, bare_y = _words(_ADDED.sub("", a)), _words(_ADDED.sub("", b))
+    contained = set(x) <= set(y) or set(y) <= set(x)
     if x == y or x == bare_y or bare_x == y:
         return 0
     if bare_x and bare_x == bare_y:
-        return 1
-    return 1 if set(x) <= set(y) or set(y) <= set(x) else 2
+        return 0 if contained else 1
+    return 2 if contained else 3
 
 
 def fetch_synced_lyrics(
@@ -136,9 +138,12 @@ def fetch_synced_lyrics(
         if duration is not None:
             lasts = rec.get("duration")
             off = float("inf") if lasts is None else abs(lasts - duration)
+        title = _name_distance(rec.get("trackName"), track)
+        by = _name_distance(rec.get("artistName"), artist)
         return (
-            _name_distance(rec.get("trackName"), track),
-            _name_distance(rec.get("artistName"), artist),
+            title > 1,  # another song
+            title + by,
+            title,
             off,
             _name_distance(rec.get("albumName"), album) if album else 0,
         )

@@ -200,6 +200,8 @@ def test_a_hit_without_timings_is_never_chosen(found):
         (("Rye", "Ada"), ("Rye", "The Oven Choir"), ("Rye \u2013 Remastered", "Ada")),
         (("Rye", "Ada"), ("Rye", "The Oven Choir"), ("Rye\uff08Live\uff09", "Ada")),
         (("Rye", "Ada & Bo"), ("Rye", "Bo"), ("Rye", "Ada feat. Bo")),
+        (("Rye (2011 Remaster)", "Ada"), ("Rye", "The Oven Choir"), ("Rye - Remastered 2011", "Ada")),
+        (("Rye", "Ada"), ("Rye Bread", "Ada"), ("Rye", "The Oven Choir")),
         (("???", "Ada"), ("Rye", "Ada"), ("???", "Ada")),
         (("Rye", "Ada"), ("Rye", None), ("Rye", "Ada")),
         (("दिल", "Ada"), ("दाल", "Ada"), ("दिल", "Ada")),
@@ -248,3 +250,10 @@ def test_the_line_end_of_a_token_is_dropped():
     client = GeniusClient(access_token="abc\n")
     assert client._json_client.headers["authorization"] == "Bearer abc"
     assert not GeniusClient(access_token=" \n").uses_token
+
+
+def test_of_two_versions_of_a_song_the_nearest_in_duration_is_chosen(found):
+    studio, live = _hit(1, track="Rye", duration=200), _hit(2, track="Rye (Live)", duration=300)
+    asked = "Rye (Live at the Mill)"
+    assert found(studio, live, track=asked, duration=300) == 2
+    assert found(live, studio, track="Rye", duration=200) == 1

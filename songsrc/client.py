@@ -38,11 +38,11 @@ _DEFAULT_UA = (
 
 
 def _is_transient(error: httpx.HTTPError) -> bool:
-    """Whether the same request may succeed later: 429, 5xx, and network errors."""
+    """Whether the same request may succeed later: 408, 425, 429, 5xx, and network errors."""
     if isinstance(error, httpx.HTTPStatusError):
         status = error.response.status_code
-        return status == 429 or status >= 500
-    return isinstance(error, httpx.TransportError)
+        return status in (408, 425, 429) or status >= 500
+    return isinstance(error, (httpx.TransportError, httpx.DecodingError))
 
 
 @dataclass
@@ -51,12 +51,12 @@ class GeniusClient:
 
     Args:
         access_token: Official API Client Access Token. Defaults to the
-            ``GENIUS_ACCESS_TOKEN`` env var. When absent, the tokenless public
-            endpoints are used instead.
+            ``GENIUS_ACCESS_TOKEN`` env var. Spaces and line ends around it are
+            dropped. When absent, the tokenless public endpoints are used instead.
         user_agent: ``User-Agent`` header for every request.
         min_interval: Minimum seconds between requests (simple rate limit).
-        max_retries: Retries for transient failures (429 / 5xx / network). Any
-            other refusal (403, 404...) is raised at once. Both are a
+        max_retries: Retries for transient failures (408 / 425 / 429 / 5xx /
+            network). Any other refusal (403, 404...) is raised at once. Both are a
             ``RuntimeError`` whose ``__cause__`` is the ``httpx`` error.
         timeout: Per-request timeout in seconds.
     """
@@ -71,6 +71,7 @@ class GeniusClient:
 
     def __post_init__(self) -> None:
         self._last_request_at = 0.0
+        self.access_token = (self.access_token or "").strip() or None
         headers = {"User-Agent": self.user_agent, "Accept": "application/json"}
         if self.access_token:
             headers["Authorization"] = f"Bearer {self.access_token}"
@@ -134,18 +135,25 @@ class GeniusClient:
     def _iter_pages(
         self, path: str, items: str, *, per_page: int, **params: Any
     ) -> Iterator[dict[str, Any]]:
-        """GET every page of a list; ``items`` is the name of the list in each."""
-        page = 1
-        while page:
+        """GET every page of a list; ``items`` is the name of the list in each.
+
+        It ends at an empty page, at one that is the same as the one before (the server
+        does not page), and when the next page that is named is not a further one.
+        """
+        page, before = 1, None
+        while True:
             resp = self._api_get(path, per_page=per_page, page=page, **params)
+            listed = resp.get(items) or []
+            if not listed or listed == before:
+                return
             yield resp
-            n = len(resp.get(items) or [])
+            before = listed
             # an answer that does not name the next page has one when it is full
-            page = (
-                resp.get("next_page", page + 1 if n >= per_page else None)
-                if n
-                else None
-            )
+            full = len(listed) >= per_page
+            following = int(resp.get("next_page", page + 1 if full else 0) or 0)
+            if following <= page:
+                return
+            page = following
 
     # -- resources ---------------------------------------------------------
     def album(self, album_id: int, *, text_format: str = "plain") -> dict[str, Any]:
@@ -183,7 +191,7 @@ class GeniusClient:
             song_id=song_id,
             text_format=text_format,
         ):
-            yield from page.get("referents") or []
+            yield from page["referents"]
 
     def referents(self, song_id: int, **kwargs: Any) -> list[dict[str, Any]]:
         """Eager list form of :meth:`iter_referents`."""

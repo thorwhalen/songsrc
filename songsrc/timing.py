@@ -55,19 +55,43 @@ def search_lrclib(query: str, *, timeout: float = 30.0) -> list[dict[str, Any]]:
     return r.json()
 
 
-def _words(name: str | None) -> set[str]:
+#: What is added to a title or a name: ``(Live)``, ``[2011]``, ``feat. Y``, `` - Remastered``.
+_ADDED = re.compile(r"\([^)]*\)|\[[^\]]*\]|\s(?:feat|ft|featuring)\b.*|\s-\s.*")
+#: Two ways to write the same word.
+_SPELLINGS = {"pt": "part", "&": "and"}
+#: Marks above and below a letter, as in ``é`` (the vowel signs of other scripts are not).
+_ACCENTS = range(200, 256)
+
+
+def _words(name: str) -> list[str]:
     """The words of a title or a name, whatever their case, accents and punctuation."""
-    text = unicodedata.normalize("NFKD", name or "").casefold()
+    text = unicodedata.normalize("NFKD", name).casefold().replace("&", " & ")
     text = "".join(
-        c for c in text if not unicodedata.combining(c) and c not in "'\u2019"
+        c if c == "&" or unicodedata.category(c)[0] in "LMN" else " "
+        for c in text
+        if unicodedata.combining(c) not in _ACCENTS and c not in "'\u2019"
     )
-    return set(re.findall(r"\w+", text))
+    return [_SPELLINGS.get(word, word) for word in text.split()]
 
 
-def _same_name(a: str | None, b: str | None) -> bool:
-    """Whether one of two names has all the words of the other (``"X"``, ``"X feat. Y"``)."""
-    a, b = _words(a), _words(b)
-    return a <= b or b <= a
+def _name_distance(a: str | None, b: str | None) -> int:
+    """0 for two names that are the same but for what is added to them, 1 when one has all
+    the words of the other, else 2.
+
+    >>> [_name_distance("Rye", b) for b in ("rye (Live)", "Rye feat. Bo", "Rye Bread", "Oven")]
+    [0, 0, 1, 2]
+    """
+    a, b = a or "", b or ""
+    whole, bare = [
+        (_words(x), _words(y))
+        for x, y in ((a, b), (_ADDED.sub("", a), _ADDED.sub("", b)))
+    ]
+    if any(x and x == y for x, y in (whole, bare)):
+        return 0
+    x, y = map(set, whole)
+    if not x or not y:  # nothing but signs, or no name
+        return 0 if a and a.casefold() == b.casefold() else 2
+    return 1 if x <= y or y <= x else 2
 
 
 def fetch_synced_lyrics(
@@ -111,10 +135,10 @@ def fetch_synced_lyrics(
             lasts = rec.get("duration")
             off = float("inf") if lasts is None else abs(lasts - duration)
         return (
-            not _same_name(rec.get("trackName"), track),
-            not _same_name(rec.get("artistName"), artist),
+            _name_distance(rec.get("trackName"), track),
+            _name_distance(rec.get("artistName"), artist),
             off,
-            bool(album) and not _same_name(rec.get("albumName"), album),
+            _name_distance(rec.get("albumName"), album) if album else 0,
         )
 
     # Fall back to search. Of equally good results, the first.

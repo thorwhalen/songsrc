@@ -185,3 +185,61 @@ def test_a_hit_without_timings_is_never_chosen(found):
     )
     with pytest.raises(LookupError):
         found(_hit(1, synced=False))
+
+
+@pytest.mark.parametrize(
+    "asked, near, own",
+    [
+        (("Rye", "Ada"), ("Rye Bread", "Ada"), ("Rye", "Ada")),
+        (("Rye Bread", "Ada"), ("Rye", "Ada"), ("Rye Bread", "Ada")),
+        (("Rye", "Ada"), ("Rye", "Ada Baker"), ("Rye", "Ada")),
+        (("Rye, Pt. 2", "Ada"), ("Rye", "The Oven Choir"), ("Rye, Part 2", "Ada")),
+        (("Salt & Rye", "Ada"), ("Salt", "Ada"), ("Salt and Rye", "Ada")),
+        (("???", "Ada"), ("Rye", "Ada"), ("???", "Ada")),
+        (("Rye", "Ada"), ("Rye", None), ("Rye", "Ada")),
+        (("दिल", "Ada"), ("दाल", "Ada"), ("दिल", "Ada")),
+        (("दिल", "Ada"), ("दिल तो", "Ada"), ("दिल", "Ada")),
+    ],
+)
+def test_the_name_that_is_the_same_goes_before_a_nearer_duration(found, asked, near, own):
+    hits = [
+        _hit(id_, track=track, artist=artist, duration=duration)
+        for id_, (track, artist), duration in ((1, near, 200), (2, own, 203))
+    ]
+    track, artist = asked
+    assert found(*hits, track=track, artist=artist, duration=200) == 2
+
+
+@pytest.mark.parametrize("per_page", [50, 0])
+@pytest.mark.parametrize("named", [{}, {"next_page": 2}, {"next_page": "2"}, {"next_page": 0}])
+def test_a_server_that_does_not_page_is_not_asked_for_ever(named, per_page):
+    asked = []
+
+    def serve(request):
+        asked.append(request)
+        assert len(asked) < 5
+        said = {"tracks": [{"number": i} for i in range(60)], **named}
+        return httpx.Response(200, json={"response": said})
+
+    assert len(_client(serve).album_tracks(7, per_page=per_page)) == 60
+
+
+@pytest.mark.parametrize("first", [408, 425, "garbled"])
+def test_what_may_pass_is_tried_again(slept, first):
+    calls = []
+
+    def serve(request):
+        calls.append(request)
+        if len(calls) > 1:
+            return httpx.Response(200, json={"response": {"song": {"id": 1}}})
+        if first == "garbled":
+            raise httpx.DecodingError("not gzip", request=request)
+        return httpx.Response(first)
+
+    assert _client(serve).song(1) == {"id": 1} and len(calls) == 2
+
+
+def test_the_line_end_of_a_token_is_dropped():
+    client = GeniusClient(access_token="abc\n")
+    assert client._json_client.headers["authorization"] == "Bearer abc"
+    assert not GeniusClient(access_token=" \n").uses_token

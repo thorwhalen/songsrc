@@ -37,6 +37,14 @@ _DEFAULT_UA = (
 )
 
 
+def _is_transient(error: httpx.HTTPError) -> bool:
+    """Whether the same request may succeed later: 429, 5xx, and network errors."""
+    if isinstance(error, httpx.HTTPStatusError):
+        status = error.response.status_code
+        return status == 429 or status >= 500
+    return isinstance(error, httpx.TransportError)
+
+
 @dataclass
 class GeniusClient:
     """Thin, polite client over the Genius JSON API and song pages.
@@ -47,7 +55,9 @@ class GeniusClient:
             endpoints are used instead.
         user_agent: ``User-Agent`` header for every request.
         min_interval: Minimum seconds between requests (simple rate limit).
-        max_retries: Retries for transient failures (429 / 5xx / network).
+        max_retries: Retries for transient failures (429 / 5xx / network). Any
+            other refusal (403, 404...) is raised at once. Both are a
+            ``RuntimeError`` whose ``__cause__`` is the ``httpx`` error.
         timeout: Per-request timeout in seconds.
     """
 
@@ -104,15 +114,11 @@ class GeniusClient:
             self._throttle()
             try:
                 resp = client.get(url, **kwargs)
-                if resp.status_code == 429 or resp.status_code >= 500:
-                    raise httpx.HTTPStatusError(
-                        f"transient {resp.status_code}",
-                        request=resp.request,
-                        response=resp,
-                    )
                 resp.raise_for_status()
                 return resp
-            except (httpx.HTTPError,) as exc:  # network + transient status
+            except httpx.HTTPError as exc:
+                if not _is_transient(exc):
+                    raise RuntimeError(f"GET {url} failed: {exc}") from exc
                 last_exc = exc
                 if attempt == self.max_retries:
                     break
@@ -125,6 +131,22 @@ class GeniusClient:
         resp = self._get(self._json_client, url, params=params or None)
         return resp.json()["response"]
 
+    def _iter_pages(
+        self, path: str, items: str, *, per_page: int, **params: Any
+    ) -> Iterator[dict[str, Any]]:
+        """GET every page of a list; ``items`` is the name of the list in each."""
+        page = 1
+        while page:
+            resp = self._api_get(path, per_page=per_page, page=page, **params)
+            yield resp
+            n = len(resp.get(items) or [])
+            # an answer that does not name the next page has one when it is full
+            page = (
+                resp.get("next_page", page + 1 if n >= per_page else None)
+                if n
+                else None
+            )
+
     # -- resources ---------------------------------------------------------
     def album(self, album_id: int, *, text_format: str = "plain") -> dict[str, Any]:
         """Return the album object (name, artist, cover art, ...)."""
@@ -133,11 +155,14 @@ class GeniusClient:
     def album_tracks(
         self, album_id: int, *, per_page: int = 50
     ) -> list[dict[str, Any]]:
-        """Return the ordered track list for an album.
+        """Return the ordered track list for an album, all of its pages.
 
         Each element is a track object whose ``song`` key holds the song stub.
         """
-        return self._api_get(f"/albums/{album_id}/tracks", per_page=per_page)["tracks"]
+        pages = self._iter_pages(
+            f"/albums/{album_id}/tracks", "tracks", per_page=per_page
+        )
+        return [track for page in pages for track in page["tracks"]]
 
     def song(self, song_id: int, *, text_format: str = "plain") -> dict[str, Any]:
         """Return the full song object for ``song_id``."""
@@ -151,22 +176,14 @@ class GeniusClient:
         Each referent carries an ``annotations`` list; each annotation has a
         ``verified`` flag (authorial annotations are ``verified: true``).
         """
-        page = 1
-        while True:
-            resp = self._api_get(
-                "/referents",
-                song_id=song_id,
-                text_format=text_format,
-                per_page=per_page,
-                page=page,
-            )
-            referents = resp.get("referents", [])
-            if not referents:
-                break
-            yield from referents
-            if len(referents) < per_page:
-                break
-            page += 1
+        for page in self._iter_pages(
+            "/referents",
+            "referents",
+            per_page=per_page,
+            song_id=song_id,
+            text_format=text_format,
+        ):
+            yield from page.get("referents") or []
 
     def referents(self, song_id: int, **kwargs: Any) -> list[dict[str, Any]]:
         """Eager list form of :meth:`iter_referents`."""

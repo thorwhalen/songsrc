@@ -18,6 +18,7 @@ what you hand to a ``lacing`` ``MediaRef`` / ``TimeInterval`` to cut a segment.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, asdict
 from typing import Any
 
@@ -54,6 +55,21 @@ def search_lrclib(query: str, *, timeout: float = 30.0) -> list[dict[str, Any]]:
     return r.json()
 
 
+def _words(name: str | None) -> set[str]:
+    """The words of a title or a name, whatever their case, accents and punctuation."""
+    text = unicodedata.normalize("NFKD", name or "").casefold()
+    text = "".join(
+        c for c in text if not unicodedata.combining(c) and c not in "'\u2019"
+    )
+    return set(re.findall(r"\w+", text))
+
+
+def _same_name(a: str | None, b: str | None) -> bool:
+    """Whether one of two names has all the words of the other (``"X"``, ``"X feat. Y"``)."""
+    a, b = _words(a), _words(b)
+    return a <= b or b <= a
+
+
 def fetch_synced_lyrics(
     *,
     track: str,
@@ -66,8 +82,11 @@ def fetch_synced_lyrics(
     """Return the best LRCLIB record for a song (raw dict with ``syncedLyrics``).
 
     Prefer the exact-match ``/get`` endpoint (needs track+artist, optionally
-    album+duration for disambiguation); fall back to ``/search`` and pick the
-    first result that actually has synced lyrics.
+    album+duration for disambiguation); fall back to ``/search`` and pick, among
+    the results that have synced lyrics, one of that title and that artist if there
+    is any, then the nearest to ``duration``, then one of that ``album``. It may still
+    be a cover or another edit, when there is nothing better: compare its
+    ``artistName`` and ``duration`` with yours.
     """
     headers = {"User-Agent": _UA}
     if lrclib_id is not None:
@@ -86,11 +105,24 @@ def fetch_synced_lyrics(
         if rec.get("syncedLyrics"):
             return rec
 
-    # Fall back to search.
-    for rec in search_lrclib(f"{track} {artist}", timeout=timeout):
-        if rec.get("syncedLyrics"):
-            return rec
-    raise LookupError(f"No synced lyrics found for {track!r} by {artist!r}")
+    def distance(rec: dict[str, Any]) -> tuple:
+        off = 0.0
+        if duration is not None:
+            lasts = rec.get("duration")
+            off = float("inf") if lasts is None else abs(lasts - duration)
+        return (
+            not _same_name(rec.get("trackName"), track),
+            not _same_name(rec.get("artistName"), artist),
+            off,
+            bool(album) and not _same_name(rec.get("albumName"), album),
+        )
+
+    # Fall back to search. Of equally good results, the first.
+    results = search_lrclib(f"{track} {artist}", timeout=timeout)
+    synced = [rec for rec in results if rec.get("syncedLyrics")]
+    if not synced:
+        raise LookupError(f"No synced lyrics found for {track!r} by {artist!r}")
+    return min(synced, key=distance)
 
 
 def parse_lrc(synced_lyrics: str) -> list[LyricTiming]:

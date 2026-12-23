@@ -22,7 +22,7 @@ rows = parse_lrc(record["syncedLyrics"])
 timings_to_dicts(rows)  # JSON-serialisable
 ```
 
-`album=` and `duration=` (seconds) narrow the exact match, but when it finds nothing synced, the fallback search ignores both and returns the first synced hit: compare `record["duration"]` with your audio, since timings from another edit of a song drift. `search_lrclib(query)` lists candidates. `lrclib_id=` fetches that one record (`track=` and `artist=` are still required), and its `syncedLyrics` may be `None`.
+`album=` and `duration=` (seconds) narrow the exact match, but when it finds nothing synced, the fallback search returns the best synced hit: that title and artist if there is one, then the nearest to `duration=`, then that `album=`. It can still be a cover or another edit when there is nothing better: compare `record["artistName"]` and `record["duration"]` with your audio, since timings from another edit of a song drift. `search_lrclib(query)` lists candidates. `lrclib_id=` fetches that one record (`track=` and `artist=` are still required), and its `syncedLyrics` may be `None`.
 
 ## Lyrics and annotations (Genius)
 
